@@ -19,6 +19,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useSuccessOS } from '@/context/SuccessOSContext';
+import { generateFollowUpPlan, getStudentRiskAnalysis } from '@/lib/api/ai';
 import { Student } from '@/lib/types';
 import { AttendanceChart } from './Charts';
 import { Modal, StatusPill } from './SharedUI';
@@ -86,6 +87,10 @@ export function StudentProfileView({ student }: { student: Student }) {
     student.academic !== null ? String(student.academic) : ''
   );
   const [editSaving, setEditSaving] = useState(false);
+
+  const [aiSummaryText, setAiSummaryText] = useState('');
+  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+  const [aiSummaryError, setAiSummaryError] = useState('');
 
   const studentEngagement = engagementRecords.filter((r) => r.studentId === student.id);
   const studentComms = communications.filter((c) => c.studentId === student.id);
@@ -275,27 +280,84 @@ export function StudentProfileView({ student }: { student: Student }) {
                 </span>
                 <div>
                   <h2>AI student summary</h2>
-                  <span>Simulated mock summary · Human review required</span>
+                  <span>Google ADK + Gemini · Human review required</span>
                 </div>
-                <span className="simulated">Simulation</span>
+                <span className="simulated">{aiSummaryText ? 'Live AI' : 'On-demand'}</span>
               </div>
-              <p>
-                {student.attendance === null
-                  ? 'Attendance data is not yet recorded.'
-                  : student.attendance < settings.attendanceThreshold
-                  ? `Attendance (${student.attendance}%) is below the ${settings.attendanceThreshold}% threshold in available records.`
-                  : `Attendance (${student.attendance}%) is currently above the ${settings.attendanceThreshold}% threshold.`}{' '}
-                Academic average is{' '}
-                {student.academic !== null ? `${student.academic}%` : 'unavailable'}. Recommended
-                focus: {student.focus}.
-              </p>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => setTab('Attendance')}
-              >
-                View evidence <ArrowUpRight size={15} />
-              </button>
+              {aiSummaryError && (
+                <div className="sos-form-error" style={{ marginTop: 10 }}>
+                  {aiSummaryError}
+                </div>
+              )}
+              {aiSummaryText ? (
+                <p style={{ whiteSpace: 'pre-line' }}>
+                  {aiSummaryText.replace(/\*\*/g, '').replace(/^#{1,6}\s*/gm, '')}
+                </p>
+              ) : (
+                <p>
+                  {student.attendance === null
+                    ? 'Attendance data is not yet recorded.'
+                    : student.attendance < settings.attendanceThreshold
+                    ? `Attendance (${student.attendance}%) is below the ${settings.attendanceThreshold}% threshold in available records.`
+                    : `Attendance (${student.attendance}%) is currently above the ${settings.attendanceThreshold}% threshold.`}{' '}
+                  Academic average is{' '}
+                  {student.academic !== null ? `${student.academic}%` : 'unavailable'}. Recommended
+                  focus: {student.focus}.
+                </p>
+              )}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', paddingLeft: 38 }}>
+                <button
+                  type="button"
+                  className="secondary-button small"
+                  disabled={aiSummaryLoading || !student.uuid}
+                  onClick={async () => {
+                    if (!student.uuid) return;
+                    setAiSummaryLoading(true);
+                    setAiSummaryError('');
+                    try {
+                      const res = await getStudentRiskAnalysis(student.uuid);
+                      setAiSummaryText(res.answer);
+                    } catch (err) {
+                      setAiSummaryError(
+                        err instanceof Error ? err.message : 'Failed to generate AI summary'
+                      );
+                    } finally {
+                      setAiSummaryLoading(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={13} /> {aiSummaryLoading ? 'Generating...' : 'Generate AI Summary'}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button small"
+                  disabled={aiSummaryLoading || !student.uuid}
+                  onClick={async () => {
+                    if (!student.uuid) return;
+                    setAiSummaryLoading(true);
+                    setAiSummaryError('');
+                    try {
+                      const res = await generateFollowUpPlan(student.uuid, student.focus);
+                      setAiSummaryText(res.answer);
+                    } catch (err) {
+                      setAiSummaryError(
+                        err instanceof Error ? err.message : 'Failed to generate follow-up plan'
+                      );
+                    } finally {
+                      setAiSummaryLoading(false);
+                    }
+                  }}
+                >
+                  Generate Follow-up Plan
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setTab('Attendance')}
+                >
+                  View evidence <ArrowUpRight size={15} />
+                </button>
+              </div>
             </section>
 
             <section className="card" style={{ marginTop: 15 }}>

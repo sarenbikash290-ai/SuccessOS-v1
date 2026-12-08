@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Filter,
   MoreHorizontal,
+  Plus,
   TrendingUp,
 } from 'lucide-react';
 import { useSuccessOS } from '@/context/SuccessOSContext';
@@ -17,13 +18,33 @@ import { Student } from '@/lib/types';
 import { MetricCard, Modal, PageHeader, StatusPill } from './SharedUI';
 
 export function AnalyticsView() {
-  const { students, settings, updateSettings, openStudentProfile } = useSuccessOS();
+  const {
+    students,
+    settings,
+    updateSettings,
+    openStudentProfile,
+    addAttendanceObservation,
+    addAcademicRecord,
+  } = useSuccessOS();
 
   const [programFilter, setProgramFilter] = useState<string>('All programs');
   const [activeTab, setActiveTab] = useState<'overview' | 'attendance' | 'academics'>('overview');
   const [focusedStudent, setFocusedStudent] = useState<Student | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
   const [thresholdInput, setThresholdInput] = useState(String(settings.attendanceThreshold));
+
+  const [attModalOpen, setAttModalOpen] = useState(false);
+  const [attStudentId, setAttStudentId] = useState('');
+  const [attSource, setAttSource] = useState('SPI screenshot');
+  const [attPct, setAttPct] = useState('80');
+  const [attSaving, setAttSaving] = useState(false);
+
+  const [acadModalOpen, setAcadModalOpen] = useState(false);
+  const [acadStudentId, setAcadStudentId] = useState('');
+  const [acadCourse, setAcadCourse] = useState('');
+  const [acadType, setAcadType] = useState<'Assessment' | 'Assignment'>('Assessment');
+  const [acadScore, setAcadScore] = useState('75');
+  const [acadSaving, setAcadSaving] = useState(false);
 
   const filteredStudents = useMemo(() => {
     if (programFilter === 'All programs') return students;
@@ -289,9 +310,34 @@ export function AnalyticsView() {
               </h2>
               <p>Click a student row to open their full profile.</p>
             </div>
-            <button type="button" className="select-button" onClick={cycleProgram}>
-              {programFilter} <ChevronDown size={14} />
-            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="secondary-button small"
+                onClick={() => {
+                  setAttStudentId(students[0]?.id || '');
+                  setAttPct('80');
+                  setAttModalOpen(true);
+                }}
+              >
+                <Plus size={14} /> Add observation
+              </button>
+              <button
+                type="button"
+                className="secondary-button small"
+                onClick={() => {
+                  setAcadStudentId(students[0]?.id || '');
+                  setAcadCourse('');
+                  setAcadScore('75');
+                  setAcadModalOpen(true);
+                }}
+              >
+                <Plus size={14} /> Add academic record
+              </button>
+              <button type="button" className="select-button" onClick={cycleProgram}>
+                {programFilter} <ChevronDown size={14} />
+              </button>
+            </div>
           </div>
           <div className="table-wrap">
             <table>
@@ -385,6 +431,152 @@ export function AnalyticsView() {
             </button>
             <button type="submit" className="primary-button">
               Apply threshold
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={attModalOpen}
+        onClose={() => setAttModalOpen(false)}
+        title="Add attendance observation"
+        subtitle="Saves to attendance_observations in Supabase without altering overall student %."
+      >
+        <form
+          className="sos-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const pct = Number(attPct);
+            if (!attStudentId || Number.isNaN(pct) || pct < 0 || pct > 100) return;
+            setAttSaving(true);
+            try {
+              await addAttendanceObservation(attStudentId, attSource, pct);
+              setAttModalOpen(false);
+            } finally {
+              setAttSaving(false);
+            }
+          }}
+        >
+          <label>
+            Student
+            <select value={attStudentId} onChange={(e) => setAttStudentId(e.target.value)}>
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.id} · {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="sos-form-grid">
+            <label>
+              Source page
+              <select value={attSource} onChange={(e) => setAttSource(e.target.value)}>
+                <option>SPI screenshot</option>
+                <option>Home snapshot</option>
+                <option>Live session log</option>
+              </select>
+            </label>
+            <label>
+              Observed attendance (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={attPct}
+                onChange={(e) => setAttPct(e.target.value)}
+                required
+              />
+            </label>
+          </div>
+          <div className="sos-modal-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setAttModalOpen(false)}
+              disabled={attSaving}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={attSaving}>
+              {attSaving ? 'Saving...' : 'Save observation'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={acadModalOpen}
+        onClose={() => setAcadModalOpen(false)}
+        title="Add academic record"
+        subtitle="Saves to academic_records in Supabase."
+      >
+        <form
+          className="sos-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const score = Number(acadScore);
+            if (!acadStudentId || !acadCourse.trim() || Number.isNaN(score) || score < 0 || score > 100) return;
+            setAcadSaving(true);
+            try {
+              await addAcademicRecord(acadStudentId, acadCourse.trim(), acadType, score);
+              setAcadModalOpen(false);
+            } finally {
+              setAcadSaving(false);
+            }
+          }}
+        >
+          <label>
+            Student
+            <select value={acadStudentId} onChange={(e) => setAcadStudentId(e.target.value)}>
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.id} · {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Course name *
+            <input
+              value={acadCourse}
+              onChange={(e) => setAcadCourse(e.target.value)}
+              placeholder="e.g., Data Structures"
+              required
+            />
+          </label>
+          <div className="sos-form-grid">
+            <label>
+              Record type
+              <select
+                value={acadType}
+                onChange={(e) => setAcadType(e.target.value as 'Assessment' | 'Assignment')}
+              >
+                <option value="Assessment">Assessment</option>
+                <option value="Assignment">Assignment</option>
+              </select>
+            </label>
+            <label>
+              Score (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={acadScore}
+                onChange={(e) => setAcadScore(e.target.value)}
+                required
+              />
+            </label>
+          </div>
+          <div className="sos-modal-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setAcadModalOpen(false)}
+              disabled={acadSaving}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={acadSaving}>
+              {acadSaving ? 'Saving...' : 'Save record'}
             </button>
           </div>
         </form>

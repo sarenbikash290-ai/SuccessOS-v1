@@ -10,6 +10,32 @@ import {
   updateStudent as apiUpdateStudent,
 } from '@/lib/api/students';
 import {
+  BackendAttendanceObservation,
+  createAttendanceObservation as apiCreateAttendanceObservation,
+  getAttendanceObservations as apiGetAttendanceObservations,
+  updateAttendanceObservation as apiUpdateAttendanceObservation,
+} from '@/lib/api/attendance';
+import {
+  BackendAcademicRecord,
+  createAcademicRecord as apiCreateAcademicRecord,
+  getAcademicRecords as apiGetAcademicRecords,
+} from '@/lib/api/academics';
+import {
+  BackendIntervention,
+  createIntervention as apiCreateIntervention,
+  getInterventions as apiGetInterventions,
+  updateIntervention as apiUpdateIntervention,
+} from '@/lib/api/interventions';
+import {
+  BackendActivityLog,
+  createActivityLog as apiCreateActivityLog,
+  getActivityLogs as apiGetActivityLogs,
+} from '@/lib/api/activity';
+import {
+  getCoachSettings as apiGetCoachSettings,
+  updateCoachSettings as apiUpdateCoachSettings,
+} from '@/lib/api/settings';
+import {
   AVATAR_COLORS,
   INITIAL_ACTIVITIES,
   INITIAL_AI_INSIGHTS,
@@ -107,8 +133,20 @@ type SuccessOSContextValue = {
   addStudentNote: (studentId: string, text: string) => void;
   toggleNextAction: (studentId: string, actionId: string) => void;
   addNextAction: (studentId: string, title: string, detail: string) => void;
-  verifyAttendanceObservation: (studentId: string, obsId: string) => void;
-  addAttendanceObservation: (studentId: string, source: string, attendance: number) => void;
+  verifyAttendanceObservation: (studentId: string, obsId: string) => Promise<void>;
+  addAttendanceObservation: (
+    studentId: string,
+    source: string,
+    attendance: number,
+    notes?: string
+  ) => Promise<void>;
+  addAcademicRecord: (
+    studentId: string,
+    course: string,
+    kind: 'Assessment' | 'Assignment',
+    score: number,
+    sourceName?: string
+  ) => Promise<void>;
   advanceCurriculumModule: (studentId: string, moduleId: string) => void;
 
   addEngagementRecord: (record: Omit<EngagementRecord, 'id'>) => void;
@@ -236,15 +274,92 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     setStudentsLoading(true);
     setStudentsError(null);
     try {
-      const data = await apiGetStudents({ limit: 100 });
-      setStudents((prev) =>
-        data.map((b) =>
-          mapBackendStudent(
-            b,
-            prev.find((p) => p.id === b.student_code)
-          )
-        )
-      );
+      const [data, attData, acadData, intData, actData, settingsData] = await Promise.all([
+        apiGetStudents({ limit: 100 }),
+        apiGetAttendanceObservations({ limit: 200 }).catch(() => [] as BackendAttendanceObservation[]),
+        apiGetAcademicRecords({ limit: 200 }).catch(() => [] as BackendAcademicRecord[]),
+        apiGetInterventions().catch(() => [] as BackendIntervention[]),
+        apiGetActivityLogs(50).catch(() => [] as BackendActivityLog[]),
+        apiGetCoachSettings().catch(() => null),
+      ]);
+
+      const mappedStudents = data.map((b) => {
+        const mapped = mapBackendStudent(
+          b,
+          undefined
+        );
+        const studentAtt = attData
+          .filter((a) => a.student_id === b.id)
+          .map((a) => ({
+            id: a.id,
+            source: a.source_page,
+            attendance: Number(a.attendance_pct),
+            captured: a.captured_at,
+            verified: a.verification_status === 'verified',
+          }));
+        const studentAcad = acadData
+          .filter((a) => a.student_id === b.id)
+          .map((a) => ({
+            id: a.id,
+            course: a.course_name,
+            kind: (a.record_type === 'Assignment' ? 'Assignment' : 'Assessment') as
+              | 'Assessment'
+              | 'Assignment',
+            date: a.recorded_at,
+            score: Number(a.score_pct),
+          }));
+        return {
+          ...mapped,
+          attendanceObservations: studentAtt,
+          academicRecords: studentAcad,
+        };
+      });
+
+      setStudents(mappedStudents);
+
+      if (intData.length > 0) {
+        setInterventions(
+          intData.map((item) => {
+            const stu = mappedStudents.find((s) => s.uuid === item.student_id);
+            return {
+              id: item.id,
+              studentId: stu?.id || item.student_id,
+              studentName: stu?.name || 'Student',
+              type: item.intervention_type,
+              reason: item.reason,
+              priority: item.priority,
+              status: item.status,
+              dueDate: item.due_date || 'TBD',
+              assignedCoach: settings.coachName,
+              notes: item.evidence_summary || undefined,
+            };
+          })
+        );
+      }
+
+      if (actData.length > 0) {
+        setActivities(
+          actData.map((a) => ({
+            id: a.id,
+            category: 'Students',
+            title: a.action,
+            detail: `${a.actor_label}${a.source ? ` · ${a.source}` : ''}`,
+            time: new Date(a.created_at).toLocaleDateString('en-US', {
+              month: 'short',
+              day: '2-digit',
+            }),
+            tone: a.result_status === 'pending' ? 'orange' : 'blue',
+          }))
+        );
+      }
+
+      if (settingsData) {
+        setSettings((prev) => ({
+          ...prev,
+          attendanceThreshold: Number(settingsData.attendance_alert_threshold) || prev.attendanceThreshold,
+          academicThreshold: Number(settingsData.academic_alert_threshold) || prev.academicThreshold,
+        }));
+      }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to load students from backend';
@@ -453,41 +568,74 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     showToast('success', 'Action added to student plan');
   };
 
-  const verifyAttendanceObservation = (studentId: string, obsId: string) => {
+  const verifyAttendanceObservation = async (studentId: string, obsId: string) => {
     const student = students.find((s) => s.id === studentId);
-    setStudents((prev) =>
-      prev.map((s) =>
-        s.id === studentId
-          ? {
-              ...s,
-              attendanceObservations: s.attendanceObservations.map((o) =>
-                o.id === obsId ? { ...o, verified: !o.verified } : o
-              ),
-            }
-          : s
-      )
-    );
-    if (student) {
-      logActivity('Students', 'Attendance verification updated', `${student.name} · ${student.id}`, 'blue');
+    const obs = student?.attendanceObservations.find((o) => o.id === obsId);
+    if (!student || !obs) return;
+
+    const nextVerified = !obs.verified;
+    try {
+      await apiUpdateAttendanceObservation(obsId, {
+        verification_status: nextVerified ? 'verified' : 'unverified',
+      });
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.id === studentId
+            ? {
+                ...s,
+                attendanceObservations: s.attendanceObservations.map((o) =>
+                  o.id === obsId ? { ...o, verified: nextVerified } : o
+                ),
+              }
+            : s
+        )
+      );
+      logActivity(
+        'Students',
+        'Attendance verification updated',
+        `${student.name} · ${student.id}`,
+        'blue'
+      );
+      showToast('info', `Observation marked as ${nextVerified ? 'verified' : 'unverified'}`);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to update observation verification'
+      );
     }
   };
 
-  const addAttendanceObservation = (studentId: string, source: string, attendance: number) => {
+  const addAttendanceObservation = async (
+    studentId: string,
+    source: string,
+    attendance: number,
+    notes?: string
+  ) => {
     const student = students.find((s) => s.id === studentId);
-    if (!student) return;
+    if (!student?.uuid) {
+      showToast('error', 'Student UUID is required to save attendance observation');
+      return;
+    }
+    const created = await apiCreateAttendanceObservation({
+      student_id: student.uuid,
+      source_page: source,
+      attendance_pct: attendance,
+      data_origin: 'manual',
+      verification_status: 'unverified',
+      notes,
+    });
     setStudents((prev) =>
       prev.map((s) =>
         s.id === studentId
           ? {
               ...s,
-              attendance,
               attendanceObservations: [
                 {
-                  id: `att-${Date.now()}`,
-                  source,
-                  attendance,
-                  captured: 'Today',
-                  verified: true,
+                  id: created.id,
+                  source: created.source_page,
+                  attendance: Number(created.attendance_pct),
+                  captured: created.captured_at,
+                  verified: created.verification_status === 'verified',
                 },
                 ...s.attendanceObservations,
               ],
@@ -495,8 +643,63 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
           : s
       )
     );
-    logActivity('Students', 'Attendance observation recorded', `${student.id} · ${attendance}%`, 'blue');
-    showToast('success', `Attendance updated to ${attendance}% for ${student.name}`);
+    logActivity(
+      'Students',
+      'Attendance observation recorded',
+      `${student.id} · ${attendance}% (${source})`,
+      'blue'
+    );
+    showToast('success', `Attendance observation (${attendance}%) saved for ${student.name}`);
+  };
+
+  const addAcademicRecord = async (
+    studentId: string,
+    course: string,
+    kind: 'Assessment' | 'Assignment',
+    score: number,
+    sourceName?: string
+  ) => {
+    const student = students.find((s) => s.id === studentId);
+    if (!student?.uuid) {
+      showToast('error', 'Student UUID is required to save academic record');
+      return;
+    }
+    const created = await apiCreateAcademicRecord({
+      student_id: student.uuid,
+      course_name: course,
+      record_type: kind,
+      score_pct: score,
+      source_name: sourceName || 'Coach entry',
+      verification_status: 'verified',
+    });
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              academicRecords: [
+                {
+                  id: created.id,
+                  course: created.course_name,
+                  kind: (created.record_type === 'Assignment' ? 'Assignment' : 'Assessment') as
+                    | 'Assessment'
+                    | 'Assignment',
+                  date: created.recorded_at,
+                  score: Number(created.score_pct),
+                },
+                ...s.academicRecords,
+              ],
+            }
+          : s
+      )
+    );
+    logActivity(
+      'Students',
+      'Academic record added',
+      `${student.id} · ${course} (${score}%)`,
+      'green'
+    );
+    showToast('success', `Academic record (${course}: ${score}%) saved for ${student.name}`);
   };
 
   const advanceCurriculumModule = (studentId: string, moduleId: string) => {
@@ -654,7 +857,7 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     setInterventionModal({ open: false });
   };
 
-  const createIntervention = (input: {
+  const createIntervention = async (input: {
     studentId: string;
     type: string;
     reason: string;
@@ -663,38 +866,72 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     notes?: string;
   }) => {
     const student = students.find((s) => s.id === input.studentId);
-    if (!student) return;
-    const newIntervention: Intervention = {
-      id: `INT-${String(interventions.length + 1).padStart(3, '0')}`,
-      studentId: student.id,
-      studentName: student.name,
-      type: input.type,
-      reason: input.reason,
-      priority: input.priority,
-      status: 'Pending approval',
-      dueDate: input.dueDate,
-      assignedCoach: settings.coachName,
-      notes: input.notes,
-    };
-    setInterventions((prev) => [newIntervention, ...prev]);
-    logActivity('Interventions', 'Intervention created', `${input.type} · ${student.id}`, 'orange');
-    showToast('success', `Intervention created for ${student.name}`);
+    if (!student?.uuid) {
+      showToast('error', 'Student UUID not found');
+      return;
+    }
+    try {
+      const created = await apiCreateIntervention({
+        student_id: student.uuid,
+        intervention_type: input.type,
+        reason: input.reason,
+        priority: input.priority,
+        due_date: /^\d{4}-\d{2}-\d{2}$/.test(input.dueDate) ? input.dueDate : null,
+        evidence_summary: input.notes || null,
+      });
+      const newIntervention: Intervention = {
+        id: created.id,
+        studentId: student.id,
+        studentName: student.name,
+        type: created.intervention_type,
+        reason: created.reason,
+        priority: created.priority,
+        status: created.status,
+        dueDate: created.due_date || input.dueDate || 'TBD',
+        assignedCoach: settings.coachName,
+        notes: created.evidence_summary || undefined,
+      };
+      setInterventions((prev) => [newIntervention, ...prev]);
+      void apiCreateActivityLog({
+        action: `Intervention created: ${input.type}`,
+        source: student.id,
+        student_id: student.uuid,
+        actor_label: settings.coachName,
+      }).catch(() => {});
+      logActivity('Interventions', 'Intervention created', `${input.type} · ${student.id}`, 'orange');
+      showToast('success', `Intervention created for ${student.name}`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to create intervention');
+    }
   };
 
-  const updateIntervention = (
+  const updateIntervention = async (
     id: string,
     updates: Partial<Pick<Intervention, 'status' | 'priority' | 'dueDate' | 'notes'>>
   ) => {
     const existing = interventions.find((i) => i.id === id);
-    setInterventions((prev) => prev.map((i) => (i.id === id ? { ...i, ...updates } : i)));
-    if (existing) {
-      logActivity(
-        'Interventions',
-        'Intervention updated',
-        `${existing.studentName} · ${updates.status || existing.status}`,
-        'green'
-      );
-      showToast('success', `Intervention updated (${updates.status || existing.status})`);
+    try {
+      await apiUpdateIntervention(id, {
+        status: updates.status,
+        priority: updates.priority,
+        due_date:
+          updates.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(updates.dueDate)
+            ? updates.dueDate
+            : undefined,
+        evidence_summary: updates.notes,
+      });
+      setInterventions((prev) => prev.map((i) => (i.id === id ? { ...i, ...updates } : i)));
+      if (existing) {
+        logActivity(
+          'Interventions',
+          'Intervention updated',
+          `${existing.studentName} · ${updates.status || existing.status}`,
+          'green'
+        );
+        showToast('success', `Intervention updated (${updates.status || existing.status})`);
+      }
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to update intervention');
     }
   };
 
@@ -768,10 +1005,22 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
-  const updateSettings = (next: WorkspaceSettings) => {
+  const updateSettings = async (next: WorkspaceSettings) => {
     setSettings(next);
-    logActivity('Students', 'Workspace settings updated', next.workspaceName, 'navy');
-    showToast('success', 'Workspace settings saved');
+    try {
+      await apiUpdateCoachSettings({
+        attendance_alert_threshold: next.attendanceThreshold,
+        academic_alert_threshold: next.academicThreshold,
+        notifications: {
+          dailyBriefingEnabled: next.dailyBriefingEnabled,
+          followUpReminders: next.followUpReminders,
+        },
+      });
+      logActivity('Students', 'Workspace settings updated', next.workspaceName, 'navy');
+      showToast('success', 'Workspace settings saved to Supabase');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to save settings');
+    }
   };
 
   return (
@@ -811,6 +1060,7 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
         addNextAction,
         verifyAttendanceObservation,
         addAttendanceObservation,
+        addAcademicRecord,
         advanceCurriculumModule,
         addEngagementRecord,
         toggleEngagementVerification,
