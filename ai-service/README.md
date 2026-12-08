@@ -22,7 +22,7 @@ Copy-Item .env.example .env
 
 Edit `ai-service\.env` and set:
 - `GOOGLE_API_KEY` — your Gemini API key
-- `GEMINI_MODEL` — e.g. `gemini-2.5-flash`
+- `GEMINI_MODEL` — e.g. `gemini-3.5-flash`
 - `EXPRESS_API_URL` — `http://localhost:5000/api`
 - `ADK_SERVICE_SECRET` — shared secret matching `backend\.env`
 
