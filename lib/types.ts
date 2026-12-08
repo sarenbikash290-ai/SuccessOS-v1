@@ -55,13 +55,14 @@ export type CurriculumModule = {
 };
 
 export type Student = {
+  uuid?: string;
   id: string;
   name: string;
   initials: string;
   email: string;
   program: string;
-  attendance: number;
-  academic: number;
+  attendance: number | null;
+  academic: number | null;
   engagement: EngagementLevel;
   status: Status;
   lastInteraction: string;

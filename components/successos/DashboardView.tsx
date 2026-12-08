@@ -40,17 +40,27 @@ export function DashboardView() {
       (s) => s.status === 'Critical' || s.status === 'Needs attention'
     );
     const improving = students.filter((s) => s.status === 'Improving').length;
+    const attStudents = students.filter((s) => s.attendance !== null);
+    const acadStudents = students.filter((s) => s.academic !== null);
     const avgAtt =
-      total > 0
-        ? (students.reduce((sum, s) => sum + s.attendance, 0) / total).toFixed(1)
+      attStudents.length > 0
+        ? (
+            attStudents.reduce((sum, s) => sum + (s.attendance ?? 0), 0) / attStudents.length
+          ).toFixed(1)
         : '0.0';
     const avgAcad =
-      total > 0
-        ? (students.reduce((sum, s) => sum + s.academic, 0) / total).toFixed(1)
+      acadStudents.length > 0
+        ? (
+            acadStudents.reduce((sum, s) => sum + (s.academic ?? 0), 0) / acadStudents.length
+          ).toFixed(1)
         : '0.0';
     const pendingFollowUps = interventions.filter((i) => i.status !== 'Completed').length;
     const multiSignal = students.filter(
-      (s) => s.attendance < settings.attendanceThreshold && s.academic < settings.academicThreshold
+      (s) =>
+        s.attendance !== null &&
+        s.academic !== null &&
+        s.attendance < settings.attendanceThreshold &&
+        s.academic < settings.academicThreshold
     ).length;
 
     return { total, attention, improving, avgAtt, avgAcad, pendingFollowUps, multiSignal };
@@ -189,14 +199,17 @@ export function DashboardView() {
                     <td>
                       <strong
                         className={
-                          student.attendance < settings.attendanceThreshold ? 'text-danger' : ''
+                          student.attendance !== null &&
+                          student.attendance < settings.attendanceThreshold
+                            ? 'text-danger'
+                            : ''
                         }
                       >
-                        {student.attendance}%
+                        {student.attendance !== null ? `${student.attendance}%` : 'N/A'}
                       </strong>
                     </td>
                     <td>
-                      <strong>{student.academic}%</strong>
+                      <strong>{student.academic !== null ? `${student.academic}%` : 'N/A'}</strong>
                     </td>
                     <td>
                       <span className={`engagement ${student.engagement.toLowerCase()}`}>

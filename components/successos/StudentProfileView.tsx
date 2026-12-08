@@ -38,6 +38,7 @@ export function StudentProfileView({ student }: { student: Student }) {
   const {
     closeStudentProfile,
     openInterventionModal,
+    updateStudentRecord,
     addStudentNote,
     toggleNextAction,
     addNextAction,
@@ -74,6 +75,17 @@ export function StudentProfileView({ student }: { student: Student }) {
   const [commModalOpen, setCommModalOpen] = useState(false);
   const [commSubject, setCommSubject] = useState('');
   const [commMsg, setCommMsg] = useState('');
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [editStatus, setEditStatus] = useState(student.status);
+  const [editFocus, setEditFocus] = useState(student.focus);
+  const [editAtt, setEditAtt] = useState(
+    student.attendance !== null ? String(student.attendance) : ''
+  );
+  const [editAcad, setEditAcad] = useState(
+    student.academic !== null ? String(student.academic) : ''
+  );
+  const [editSaving, setEditSaving] = useState(false);
 
   const studentEngagement = engagementRecords.filter((r) => r.studentId === student.id);
   const studentComms = communications.filter((c) => c.studentId === student.id);
@@ -168,6 +180,19 @@ export function StudentProfileView({ student }: { student: Student }) {
           <button
             type="button"
             className="secondary-button"
+            onClick={() => {
+              setEditStatus(student.status);
+              setEditFocus(student.focus);
+              setEditAtt(student.attendance !== null ? String(student.attendance) : '');
+              setEditAcad(student.academic !== null ? String(student.academic) : '');
+              setEditOpen(true);
+            }}
+          >
+            <Pencil size={15} /> Edit profile
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
             onClick={() => setNoteModalOpen(true)}
           >
             <Pencil size={15} /> Add note
@@ -213,10 +238,13 @@ export function StudentProfileView({ student }: { student: Student }) {
                   <span>Attendance</span>
                   <strong
                     className={
-                      student.attendance < settings.attendanceThreshold ? 'text-danger' : ''
+                      student.attendance !== null &&
+                      student.attendance < settings.attendanceThreshold
+                        ? 'text-danger'
+                        : ''
                     }
                   >
-                    {student.attendance}%
+                    {student.attendance !== null ? `${student.attendance}%` : 'N/A'}
                   </strong>
                   <small>Threshold: {settings.attendanceThreshold}%</small>
                 </div>
@@ -252,10 +280,14 @@ export function StudentProfileView({ student }: { student: Student }) {
                 <span className="simulated">Simulation</span>
               </div>
               <p>
-                {student.attendance < settings.attendanceThreshold
+                {student.attendance === null
+                  ? 'Attendance data is not yet recorded.'
+                  : student.attendance < settings.attendanceThreshold
                   ? `Attendance (${student.attendance}%) is below the ${settings.attendanceThreshold}% threshold in available records.`
                   : `Attendance (${student.attendance}%) is currently above the ${settings.attendanceThreshold}% threshold.`}{' '}
-                Academic average is {student.academic}%. Recommended focus: {student.focus}.
+                Academic average is{' '}
+                {student.academic !== null ? `${student.academic}%` : 'unavailable'}. Recommended
+                focus: {student.focus}.
               </p>
               <button
                 type="button"
@@ -927,6 +959,85 @@ export function StudentProfileView({ student }: { student: Student }) {
             </button>
             <button type="submit" className="primary-button">
               Save interaction
+            </button>
+          </div>
+        </form>
+      </Modal>
+      <Modal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        title={`Edit student · ${student.name}`}
+        subtitle={`Updates ${student.id} in Supabase`}
+      >
+        <form
+          className="sos-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setEditSaving(true);
+            try {
+              await updateStudentRecord(student.id, {
+                status: editStatus,
+                focus_area: editFocus.trim() || null,
+                attendance_pct: editAtt.trim() === '' ? null : Number(editAtt),
+                academic_pct: editAcad.trim() === '' ? null : Number(editAcad),
+              });
+              setEditOpen(false);
+            } finally {
+              setEditSaving(false);
+            }
+          }}
+        >
+          <div className="sos-form-grid">
+            <label>
+              Status
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as typeof editStatus)}
+              >
+                <option value="On track">On track</option>
+                <option value="Improving">Improving</option>
+                <option value="Needs attention">Needs attention</option>
+                <option value="Critical">Critical</option>
+              </select>
+            </label>
+            <label>
+              Focus area
+              <input value={editFocus} onChange={(e) => setEditFocus(e.target.value)} />
+            </label>
+          </div>
+          <div className="sos-form-grid">
+            <label>
+              Attendance (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={editAtt}
+                onChange={(e) => setEditAtt(e.target.value)}
+              />
+            </label>
+            <label>
+              Academic (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={editAcad}
+                onChange={(e) => setEditAcad(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="sos-modal-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setEditOpen(false)}
+              disabled={editSaving}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="primary-button" disabled={editSaving}>
+              {editSaving ? 'Saving...' : 'Save changes'}
             </button>
           </div>
         </form>

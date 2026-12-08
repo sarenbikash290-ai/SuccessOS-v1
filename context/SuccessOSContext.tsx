@@ -1,6 +1,14 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  BackendStudent,
+  UpdateStudentPayload,
+  createStudent as apiCreateStudent,
+  getStudentById as apiGetStudentById,
+  getStudents as apiGetStudents,
+  updateStudent as apiUpdateStudent,
+} from '@/lib/api/students';
 import {
   AVATAR_COLORS,
   INITIAL_ACTIVITIES,
@@ -46,11 +54,12 @@ export type ToastMessage = {
 };
 
 type NewStudentInput = {
+  student_code: string;
   name: string;
   email: string;
   program: string;
-  attendance: number;
-  academic: number;
+  attendance: number | null;
+  academic: number | null;
   engagement: EngagementLevel;
   status: Status;
   focus: string;
@@ -64,6 +73,10 @@ type SuccessOSContextValue = {
   closeStudentProfile: () => void;
 
   students: Student[];
+  studentsLoading: boolean;
+  studentsError: string | null;
+  refreshStudents: () => Promise<void>;
+  updateStudentRecord: (studentCode: string, payload: UpdateStudentPayload) => Promise<void>;
   engagementRecords: EngagementRecord[];
   communications: CommunicationRecord[];
   supportCases: SupportCase[];
@@ -90,7 +103,7 @@ type SuccessOSContextValue = {
   openInterventionModal: (studentId?: string, defaultReason?: string) => void;
   closeInterventionModal: () => void;
 
-  addStudent: (input: NewStudentInput) => Student;
+  addStudent: (input: NewStudentInput) => Promise<Student>;
   addStudentNote: (studentId: string, text: string) => void;
   toggleNextAction: (studentId: string, actionId: string) => void;
   addNextAction: (studentId: string, title: string, detail: string) => void;
@@ -151,11 +164,55 @@ type SuccessOSContextValue = {
 
 const SuccessOSContext = createContext<SuccessOSContextValue | null>(null);
 
+function mapBackendStudent(b: BackendStudent, existing?: Student): Student {
+  const mockMatch =
+    existing || INITIAL_STUDENTS.find((m) => m.id === b.student_code);
+  const lastInt = b.last_interaction_at
+    ? new Date(b.last_interaction_at).toLocaleDateString('en-US', {
+        month: 'short',
+        day: '2-digit',
+      })
+    : mockMatch?.lastInteraction || 'No recent interaction';
+
+  return {
+    uuid: b.id,
+    id: b.student_code,
+    name: b.full_name,
+    initials: b.initials,
+    email: mockMatch?.email || `${b.student_code.toLowerCase()}@niat-demo.edu`,
+    program: b.program,
+    attendance: b.attendance_pct !== null ? Number(b.attendance_pct) : null,
+    academic: b.academic_pct !== null ? Number(b.academic_pct) : null,
+    engagement: b.engagement_level || 'Medium',
+    status: b.status || 'On track',
+    lastInteraction: lastInt,
+    color: b.avatar_color || mockMatch?.color || '#dbeafe',
+    focus: b.focus_area || mockMatch?.focus || 'General coaching',
+    notes: mockMatch?.notes || [],
+    nextActions: mockMatch?.nextActions || [
+      {
+        id: `act-${b.id}`,
+        title: 'Initial coach check-in',
+        detail: 'Review goals and program expectations',
+        completed: false,
+      },
+    ],
+    attendanceObservations: mockMatch?.attendanceObservations || [],
+    academicRecords: mockMatch?.academicRecords || [],
+    curriculum: mockMatch?.curriculum || [
+      { id: `cur-${b.id}-1`, title: 'Foundations', completed: 1, total: 6, status: 'In progress' },
+      { id: `cur-${b.id}-2`, title: 'Core Track', completed: 0, total: 6, status: 'Upcoming' },
+    ],
+  };
+}
+
 export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
   const [view, setView] = useState<View>('overview');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
-  const [students, setStudents] = useState<Student[]>(INITIAL_STUDENTS);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [studentsLoading, setStudentsLoading] = useState<boolean>(true);
+  const [studentsError, setStudentsError] = useState<string | null>(null);
   const [engagementRecords, setEngagementRecords] = useState<EngagementRecord[]>(INITIAL_ENGAGEMENT);
   const [communications, setCommunications] = useState<CommunicationRecord[]>(INITIAL_COMMUNICATIONS);
   const [supportCases, setSupportCases] = useState<SupportCase[]>(INITIAL_SUPPORT_CASES);
@@ -174,6 +231,32 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     studentId?: string;
     defaultReason?: string;
   }>({ open: false });
+
+  const refreshStudents = useCallback(async () => {
+    setStudentsLoading(true);
+    setStudentsError(null);
+    try {
+      const data = await apiGetStudents({ limit: 100 });
+      setStudents((prev) =>
+        data.map((b) =>
+          mapBackendStudent(
+            b,
+            prev.find((p) => p.id === b.student_code)
+          )
+        )
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to load students from backend';
+      setStudentsError(message);
+    } finally {
+      setStudentsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStudents();
+  }, [refreshStudents]);
 
   useEffect(() => {
     const stored = window.localStorage.getItem('successos-view');
@@ -227,6 +310,18 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
 
   const openStudentProfile = (studentId: string) => {
     setSelectedStudentId(studentId);
+    const target = students.find((s) => s.id === studentId);
+    if (target?.uuid) {
+      void apiGetStudentById(target.uuid)
+        .then((fresh) => {
+          setStudents((prev) =>
+            prev.map((s) => (s.id === studentId ? mapBackendStudent(fresh, s) : s))
+          );
+        })
+        .catch(() => {
+          // Keep existing state if background refresh fails
+        });
+    }
   };
 
   const closeStudentProfile = () => {
@@ -257,65 +352,44 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
     ]);
   };
 
-  const addStudent = (input: NewStudentInput): Student => {
-    const nextNum = students.length + 1;
-    const id = `STU-${String(nextNum).padStart(3, '0')}`;
-    const parts = input.name.trim().split(/\s+/);
-    const initials = parts
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() || '')
-      .join('');
+  const addStudent = async (input: NewStudentInput): Promise<Student> => {
     const color = AVATAR_COLORS[students.length % AVATAR_COLORS.length];
-
-    const newStudent: Student = {
-      id,
-      name: input.name.trim(),
-      initials: initials || 'ST',
-      email: input.email.trim() || `${id.toLowerCase()}@niat-demo.edu`,
+    const created = await apiCreateStudent({
+      student_code: input.student_code.trim(),
+      full_name: input.name.trim(),
       program: input.program,
-      attendance: input.attendance,
-      academic: input.academic,
-      engagement: input.engagement,
+      attendance_pct: input.attendance,
+      academic_pct: input.academic,
+      engagement_level: input.engagement,
       status: input.status,
-      lastInteraction: 'Today',
-      color,
-      focus: input.focus.trim() || 'Onboarding & baseline check-in',
-      notes: [],
-      nextActions: [
-        {
-          id: `act-${Date.now()}`,
-          title: 'Initial coach onboarding check-in',
-          detail: 'Review goals and program expectations',
-          completed: false,
-        },
-      ],
-      attendanceObservations: [
-        {
-          id: `att-${Date.now()}`,
-          source: 'Manual entry',
-          attendance: input.attendance,
-          captured: 'Today',
-          verified: true,
-        },
-      ],
-      academicRecords: [
-        {
-          id: `acad-${Date.now()}`,
-          course: 'Baseline Assessment',
-          kind: 'Assessment',
-          date: 'Today',
-          score: input.academic,
-        },
-      ],
-      curriculum: [
-        { id: `cur-${Date.now()}-1`, title: 'Foundations', completed: 1, total: 6, status: 'In progress' },
-        { id: `cur-${Date.now()}-2`, title: 'Core Track', completed: 0, total: 6, status: 'Upcoming' },
-      ],
-    };
+      focus_area: input.focus.trim() || null,
+      avatar_color: color,
+    });
 
-    setStudents((prev) => [newStudent, ...prev]);
-    logActivity('Students', 'New student added', `${newStudent.name} · ${newStudent.id}`, 'green');
-    return newStudent;
+    const mapped = mapBackendStudent(created);
+    if (input.email.trim()) {
+      mapped.email = input.email.trim();
+    }
+
+    setStudents((prev) => [mapped, ...prev]);
+    logActivity('Students', 'New student added', `${mapped.name} · ${mapped.id}`, 'green');
+    return mapped;
+  };
+
+  const updateStudentRecord = async (
+    studentCode: string,
+    payload: UpdateStudentPayload
+  ): Promise<void> => {
+    const existing = students.find((s) => s.id === studentCode);
+    if (!existing?.uuid) {
+      throw new Error('Student UUID not found for backend update');
+    }
+    const updated = await apiUpdateStudent(existing.uuid, payload);
+    setStudents((prev) =>
+      prev.map((s) => (s.id === studentCode ? mapBackendStudent(updated, s) : s))
+    );
+    logActivity('Students', 'Student record updated', `${existing.name} · ${existing.id}`, 'blue');
+    showToast('success', `Updated ${existing.name}`);
   };
 
   const addStudentNote = (studentId: string, text: string) => {
@@ -639,7 +713,9 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
 
   const regenerateAISimulation = () => {
     const lowStudents = students.filter(
-      (s) => s.attendance < settings.attendanceThreshold || s.academic < settings.academicThreshold
+      (s) =>
+        (s.attendance !== null && s.attendance < settings.attendanceThreshold) ||
+        (s.academic !== null && s.academic < settings.academicThreshold)
     );
     const regenerated: AIInsight[] = lowStudents.map((s, idx) => ({
       id: `ai-sim-${Date.now()}-${idx}`,
@@ -648,9 +724,12 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
       studentInitials: s.initials,
       studentColor: s.color,
       signalLabel:
-        s.attendance < settings.attendanceThreshold && s.academic < settings.academicThreshold
+        s.attendance !== null &&
+        s.academic !== null &&
+        s.attendance < settings.attendanceThreshold &&
+        s.academic < settings.academicThreshold
           ? 'Multiple simulated signals'
-          : s.attendance < settings.attendanceThreshold
+          : s.attendance !== null && s.attendance < settings.attendanceThreshold
           ? 'Attendance threshold signal'
           : 'Academic threshold signal',
       severity: s.status === 'Critical' ? 'Critical' : 'Needs attention',
@@ -704,6 +783,10 @@ export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
         openStudentProfile,
         closeStudentProfile,
         students,
+        studentsLoading,
+        studentsError,
+        refreshStudents,
+        updateStudentRecord,
         engagementRecords,
         communications,
         supportCases,

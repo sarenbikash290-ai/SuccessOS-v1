@@ -32,15 +32,16 @@ export function AnalyticsView() {
 
   const metrics = useMemo(() => {
     const count = filteredStudents.length;
+    const attList = filteredStudents.filter((s) => s.attendance !== null);
     const avgAtt =
-      count > 0
-        ? (filteredStudents.reduce((sum, s) => sum + s.attendance, 0) / count).toFixed(1)
+      attList.length > 0
+        ? (attList.reduce((sum, s) => sum + (s.attendance ?? 0), 0) / attList.length).toFixed(1)
         : '0.0';
     const belowThreshold = filteredStudents.filter(
-      (s) => s.attendance < settings.attendanceThreshold
+      (s) => s.attendance !== null && s.attendance < settings.attendanceThreshold
     ).length;
     const declining = filteredStudents.filter(
-      (s) => s.academic < settings.academicThreshold
+      (s) => s.academic !== null && s.academic < settings.academicThreshold
     ).length;
     const verifiedObs = filteredStudents.reduce(
       (sum, s) => sum + s.attendanceObservations.filter((o) => o.verified).length,
@@ -57,10 +58,10 @@ export function AnalyticsView() {
   const programBreakdown = useMemo(() => {
     const tones = ['blue', 'green', 'orange', 'navy'];
     return PROGRAMS.map((prog, idx) => {
-      const list = students.filter((s) => s.program === prog);
+      const list = students.filter((s) => s.program === prog && s.attendance !== null);
       const avg =
         list.length > 0
-          ? Math.round(list.reduce((sum, s) => sum + s.attendance, 0) / list.length)
+          ? Math.round(list.reduce((sum, s) => sum + (s.attendance ?? 0), 0) / list.length)
           : 0;
       return { name: prog, value: avg, tone: tones[idx % tones.length] };
     });
@@ -322,12 +323,20 @@ export function AnalyticsView() {
                     <td>
                       <strong
                         className={
-                          activeTab === 'attendance' && s.attendance < settings.attendanceThreshold
+                          activeTab === 'attendance' &&
+                          s.attendance !== null &&
+                          s.attendance < settings.attendanceThreshold
                             ? 'text-danger'
                             : ''
                         }
                       >
-                        {activeTab === 'attendance' ? `${s.attendance}%` : `${s.academic}%`}
+                        {activeTab === 'attendance'
+                          ? s.attendance !== null
+                            ? `${s.attendance}%`
+                            : 'N/A'
+                          : s.academic !== null
+                          ? `${s.academic}%`
+                          : 'N/A'}
                       </strong>
                     </td>
                     <td>

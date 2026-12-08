@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { errorHandler } from "./middleware/error.middleware";
+import studentRoutes from "./routes/student.routes";
 
 dotenv.config();
 
@@ -16,6 +17,8 @@ app.get("/api/health", (_req, res) => {
     message: "SuccessOS backend is running"
   });
 });
+
+app.use("/api/students", studentRoutes);
 
 // Centralized error handling - must be last
 app.use(errorHandler);

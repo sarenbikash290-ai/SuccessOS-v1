@@ -58,9 +58,10 @@ function AddStudentModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: (student: ReturnType<ReturnType<typeof useSuccessOS>['addStudent']>) => void;
+  onCreated: (student: Awaited<ReturnType<ReturnType<typeof useSuccessOS>['addStudent']>>) => void;
   addStudent: ReturnType<typeof useSuccessOS>['addStudent'];
 }) {
+  const [studentCode, setStudentCode] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [program, setProgram] = useState<string>(PROGRAMS[0]);
@@ -70,9 +71,11 @@ function AddStudentModal({
   const [status, setStatus] = useState<Status>('On track');
   const [focus, setFocus] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (open) {
+      setStudentCode('');
       setName('');
       setEmail('');
       setProgram(PROGRAMS[0]);
@@ -82,42 +85,52 @@ function AddStudentModal({
       setStatus('On track');
       setFocus('');
       setError('');
+      setSubmitting(false);
     }
   }, [open]);
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const attNum = Number(attendance);
-    const acadNum = Number(academic);
+    const attNum = attendance.trim() === '' ? null : Number(attendance);
+    const acadNum = academic.trim() === '' ? null : Number(academic);
 
+    if (!studentCode.trim()) {
+      setError('Student code is required (e.g., STU-007).');
+      return;
+    }
     if (!name.trim()) {
       setError('Student full name is required.');
       return;
     }
-    if (!email.trim() || !email.includes('@')) {
-      setError('A valid student email address is required.');
-      return;
-    }
-    if (Number.isNaN(attNum) || attNum < 0 || attNum > 100) {
+    if (attNum !== null && (Number.isNaN(attNum) || attNum < 0 || attNum > 100)) {
       setError('Attendance must be a percentage between 0 and 100.');
       return;
     }
-    if (Number.isNaN(acadNum) || acadNum < 0 || acadNum > 100) {
+    if (acadNum !== null && (Number.isNaN(acadNum) || acadNum < 0 || acadNum > 100)) {
       setError('Academic score must be a percentage between 0 and 100.');
       return;
     }
 
-    const created = addStudent({
-      name,
-      email,
-      program,
-      attendance: attNum,
-      academic: acadNum,
-      engagement,
-      status,
-      focus,
-    });
-    onCreated(created);
+    setError('');
+    setSubmitting(true);
+    try {
+      const created = await addStudent({
+        student_code: studentCode.trim(),
+        name,
+        email,
+        program,
+        attendance: attNum,
+        academic: acadNum,
+        engagement,
+        status,
+        focus,
+      });
+      onCreated(created);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create student.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -125,11 +138,19 @@ function AddStudentModal({
       open={open}
       onClose={onClose}
       title="Add student"
-      subtitle="Create a new student record in the active demonstration cohort."
+      subtitle="Create a new student record in Supabase."
     >
       <form className="sos-form" onSubmit={handleSubmit}>
         {error && <div className="sos-form-error">{error}</div>}
-        <div className="sos-form-grid">
+        <div className="sos-form-grid three">
+          <label>
+            Student code *
+            <input
+              value={studentCode}
+              onChange={(e) => setStudentCode(e.target.value)}
+              placeholder="e.g., STU-007"
+            />
+          </label>
           <label>
             Full name *
             <input
@@ -139,12 +160,12 @@ function AddStudentModal({
             />
           </label>
           <label>
-            Email address *
+            Email address
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g., priya.sharma@niat-demo.edu"
+              placeholder="e.g., priya@niat-demo.edu"
             />
           </label>
         </div>
@@ -211,11 +232,11 @@ function AddStudentModal({
           />
         </label>
         <div className="sos-modal-actions">
-          <button type="button" className="secondary-button" onClick={onClose}>
+          <button type="button" className="secondary-button" onClick={onClose} disabled={submitting}>
             Cancel
           </button>
-          <button type="submit" className="primary-button">
-            Add student
+          <button type="submit" className="primary-button" disabled={submitting}>
+            {submitting ? 'Saving...' : 'Add student'}
           </button>
         </div>
       </form>

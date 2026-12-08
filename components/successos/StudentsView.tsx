@@ -14,7 +14,15 @@ type SortOption =
   | 'academic-desc';
 
 export function StudentsView() {
-  const { students, openStudentProfile, setAddStudentOpen, settings } = useSuccessOS();
+  const {
+    students,
+    studentsLoading,
+    studentsError,
+    refreshStudents,
+    openStudentProfile,
+    setAddStudentOpen,
+    settings,
+  } = useSuccessOS();
 
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('All statuses');
@@ -39,10 +47,10 @@ export function StudentsView() {
     });
 
     return [...list].sort((a, b) => {
-      if (sortBy === 'attendance-asc') return a.attendance - b.attendance;
-      if (sortBy === 'attendance-desc') return b.attendance - a.attendance;
-      if (sortBy === 'academic-asc') return a.academic - b.academic;
-      if (sortBy === 'academic-desc') return b.academic - a.academic;
+      if (sortBy === 'attendance-asc') return (a.attendance ?? 999) - (b.attendance ?? 999);
+      if (sortBy === 'attendance-desc') return (b.attendance ?? -1) - (a.attendance ?? -1);
+      if (sortBy === 'academic-asc') return (a.academic ?? 999) - (b.academic ?? 999);
+      if (sortBy === 'academic-desc') return (b.academic ?? -1) - (a.academic ?? -1);
       return a.name.localeCompare(b.name);
     });
   }, [students, query, status, program, engagement, sortBy]);
@@ -152,7 +160,23 @@ export function StudentsView() {
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {studentsLoading ? (
+        <div className="card empty-panel">
+          <h2>Loading students...</h2>
+          <p>Fetching cohort records from the SuccessOS backend.</p>
+        </div>
+      ) : studentsError ? (
+        <EmptyState
+          icon={Users}
+          title="Unable to load students"
+          description={studentsError}
+          action={
+            <button type="button" className="primary-button" onClick={() => void refreshStudents()}>
+              Retry
+            </button>
+          }
+        />
+      ) : filtered.length === 0 ? (
         <EmptyState
           icon={Users}
           title="No matching students"
@@ -188,15 +212,18 @@ export function StudentsView() {
                   <span>Attendance</span>
                   <strong
                     className={
-                      student.attendance < settings.attendanceThreshold ? 'text-danger' : ''
+                      student.attendance !== null &&
+                      student.attendance < settings.attendanceThreshold
+                        ? 'text-danger'
+                        : ''
                     }
                   >
-                    {student.attendance}%
+                    {student.attendance !== null ? `${student.attendance}%` : 'N/A'}
                   </strong>
                 </div>
                 <div>
                   <span>Academic</span>
-                  <strong>{student.academic}%</strong>
+                  <strong>{student.academic !== null ? `${student.academic}%` : 'N/A'}</strong>
                 </div>
                 <div>
                   <span>Engagement</span>
