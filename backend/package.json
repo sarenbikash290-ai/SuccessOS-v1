@@ -7,7 +7,10 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "db:check": "tsx src/config/test-db.ts"
+    "db:check": "tsx src/config/test-db.ts",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:seed": "tsx src/db/migrate.ts --seed-only",
+    "db:status": "tsx src/db/migrate.ts --status"
   },
   "keywords": [],
   "author": "",
