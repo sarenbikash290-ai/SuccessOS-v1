@@ -1,0 +1,760 @@
+'use client';
+
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  AVATAR_COLORS,
+  INITIAL_ACTIVITIES,
+  INITIAL_AI_INSIGHTS,
+  INITIAL_CAREER_RECORDS,
+  INITIAL_COMMUNICATIONS,
+  INITIAL_ENGAGEMENT,
+  INITIAL_IMPORT_HISTORY,
+  INITIAL_INTERVENTIONS,
+  INITIAL_NOTIFICATIONS,
+  INITIAL_SETTINGS,
+  INITIAL_STUDENTS,
+  INITIAL_SUPPORT_CASES,
+} from '@/lib/mock-data';
+import {
+  AIInsight,
+  ActivityCategory,
+  ActivityLog,
+  CareerRecord,
+  CommunicationRecord,
+  EngagementLevel,
+  EngagementRecord,
+  ImportFileRecord,
+  Intervention,
+  InterventionStatus,
+  NotificationItem,
+  PlacementStatus,
+  Priority,
+  Status,
+  Student,
+  SupportCase,
+  SupportCaseStatus,
+  View,
+  WorkspaceSettings,
+} from '@/lib/types';
+
+export type ToastMessage = {
+  id: string;
+  tone: 'success' | 'error' | 'info';
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void;
+};
+
+type NewStudentInput = {
+  name: string;
+  email: string;
+  program: string;
+  attendance: number;
+  academic: number;
+  engagement: EngagementLevel;
+  status: Status;
+  focus: string;
+};
+
+type SuccessOSContextValue = {
+  view: View;
+  changeView: (next: View) => void;
+  selectedStudent: Student | null;
+  openStudentProfile: (studentId: string) => void;
+  closeStudentProfile: () => void;
+
+  students: Student[];
+  engagementRecords: EngagementRecord[];
+  communications: CommunicationRecord[];
+  supportCases: SupportCase[];
+  careerRecords: CareerRecord[];
+  aiInsights: AIInsight[];
+  interventions: Intervention[];
+  importHistory: ImportFileRecord[];
+  activities: ActivityLog[];
+  notifications: NotificationItem[];
+  settings: WorkspaceSettings;
+
+  toast: ToastMessage | null;
+  showToast: (
+    tone: ToastMessage['tone'],
+    text: string,
+    actionLabel?: string,
+    onAction?: () => void
+  ) => void;
+  clearToast: () => void;
+
+  addStudentOpen: boolean;
+  setAddStudentOpen: (open: boolean) => void;
+  interventionModal: { open: boolean; studentId?: string; defaultReason?: string };
+  openInterventionModal: (studentId?: string, defaultReason?: string) => void;
+  closeInterventionModal: () => void;
+
+  addStudent: (input: NewStudentInput) => Student;
+  addStudentNote: (studentId: string, text: string) => void;
+  toggleNextAction: (studentId: string, actionId: string) => void;
+  addNextAction: (studentId: string, title: string, detail: string) => void;
+  verifyAttendanceObservation: (studentId: string, obsId: string) => void;
+  addAttendanceObservation: (studentId: string, source: string, attendance: number) => void;
+  advanceCurriculumModule: (studentId: string, moduleId: string) => void;
+
+  addEngagementRecord: (record: Omit<EngagementRecord, 'id'>) => void;
+  toggleEngagementVerification: (recordId: string) => void;
+
+  sendCommunication: (record: Omit<CommunicationRecord, 'id' | 'date' | 'author'>) => void;
+  toggleFollowUpDone: (commId: string) => void;
+
+  createSupportCase: (
+    input: Omit<SupportCase, 'id' | 'createdAt' | 'updatedAt' | 'assignedCoach'>
+  ) => void;
+  updateSupportCaseStatus: (caseId: string, status: SupportCaseStatus, summaryNote?: string) => void;
+
+  updateCareerRecord: (
+    recordId: string,
+    updates: Partial<
+      Pick<
+        CareerRecord,
+        'targetRole' | 'resumeStatus' | 'codingProgress' | 'mockInterviews' | 'placementStatus' | 'nextMilestone'
+      >
+    >
+  ) => void;
+  createCareerRecord: (input: Omit<CareerRecord, 'id' | 'updatedAt'>) => void;
+
+  createIntervention: (input: {
+    studentId: string;
+    type: string;
+    reason: string;
+    priority: Priority;
+    dueDate: string;
+    notes?: string;
+  }) => void;
+  updateIntervention: (
+    id: string,
+    updates: Partial<Pick<Intervention, 'status' | 'priority' | 'dueDate' | 'notes'>>
+  ) => void;
+
+  updateAIInsightStatus: (id: string, status: AIInsight['status']) => void;
+  regenerateAISimulation: () => void;
+
+  recordSimulatedImport: (files: ImportFileRecord[]) => void;
+
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  updateSettings: (next: WorkspaceSettings) => void;
+  logActivity: (
+    category: ActivityCategory,
+    title: string,
+    detail: string,
+    tone?: ActivityLog['tone']
+  ) => void;
+};
+
+const SuccessOSContext = createContext<SuccessOSContextValue | null>(null);
+
+export function SuccessOSProvider({ children }: { children: React.ReactNode }) {
+  const [view, setView] = useState<View>('overview');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  const [students, setStudents] = useState<Student[]>(INITIAL_STUDENTS);
+  const [engagementRecords, setEngagementRecords] = useState<EngagementRecord[]>(INITIAL_ENGAGEMENT);
+  const [communications, setCommunications] = useState<CommunicationRecord[]>(INITIAL_COMMUNICATIONS);
+  const [supportCases, setSupportCases] = useState<SupportCase[]>(INITIAL_SUPPORT_CASES);
+  const [careerRecords, setCareerRecords] = useState<CareerRecord[]>(INITIAL_CAREER_RECORDS);
+  const [aiInsights, setAiInsights] = useState<AIInsight[]>(INITIAL_AI_INSIGHTS);
+  const [interventions, setInterventions] = useState<Intervention[]>(INITIAL_INTERVENTIONS);
+  const [importHistory, setImportHistory] = useState<ImportFileRecord[]>(INITIAL_IMPORT_HISTORY);
+  const [activities, setActivities] = useState<ActivityLog[]>(INITIAL_ACTIVITIES);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [settings, setSettings] = useState<WorkspaceSettings>(INITIAL_SETTINGS);
+
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [addStudentOpen, setAddStudentOpen] = useState(false);
+  const [interventionModal, setInterventionModal] = useState<{
+    open: boolean;
+    studentId?: string;
+    defaultReason?: string;
+  }>({ open: false });
+
+  useEffect(() => {
+    const stored = window.localStorage.getItem('successos-view');
+    const validViews: View[] = [
+      'overview',
+      'students',
+      'analytics',
+      'engagement',
+      'communication',
+      'support',
+      'career',
+      'ai',
+      'interventions',
+      'imports',
+      'activity',
+      'settings',
+    ];
+    if (stored && validViews.includes(stored as View)) {
+      setView(stored as View);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const showToast = (
+    tone: ToastMessage['tone'],
+    text: string,
+    actionLabel?: string,
+    onAction?: () => void
+  ) => {
+    setToast({
+      id: `toast-${Date.now()}`,
+      tone,
+      text,
+      actionLabel,
+      onAction,
+    });
+  };
+
+  const clearToast = () => setToast(null);
+
+  const changeView = (next: View) => {
+    setSelectedStudentId(null);
+    setView(next);
+    window.localStorage.setItem('successos-view', next);
+  };
+
+  const openStudentProfile = (studentId: string) => {
+    setSelectedStudentId(studentId);
+  };
+
+  const closeStudentProfile = () => {
+    setSelectedStudentId(null);
+  };
+
+  const selectedStudent = useMemo(
+    () => students.find((s) => s.id === selectedStudentId) ?? null,
+    [students, selectedStudentId]
+  );
+
+  const logActivity = (
+    category: ActivityCategory,
+    title: string,
+    detail: string,
+    tone: ActivityLog['tone'] = 'blue'
+  ) => {
+    setActivities((prev) => [
+      {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        category,
+        title,
+        detail,
+        time: 'Just now',
+        tone,
+      },
+      ...prev,
+    ]);
+  };
+
+  const addStudent = (input: NewStudentInput): Student => {
+    const nextNum = students.length + 1;
+    const id = `STU-${String(nextNum).padStart(3, '0')}`;
+    const parts = input.name.trim().split(/\s+/);
+    const initials = parts
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() || '')
+      .join('');
+    const color = AVATAR_COLORS[students.length % AVATAR_COLORS.length];
+
+    const newStudent: Student = {
+      id,
+      name: input.name.trim(),
+      initials: initials || 'ST',
+      email: input.email.trim() || `${id.toLowerCase()}@niat-demo.edu`,
+      program: input.program,
+      attendance: input.attendance,
+      academic: input.academic,
+      engagement: input.engagement,
+      status: input.status,
+      lastInteraction: 'Today',
+      color,
+      focus: input.focus.trim() || 'Onboarding & baseline check-in',
+      notes: [],
+      nextActions: [
+        {
+          id: `act-${Date.now()}`,
+          title: 'Initial coach onboarding check-in',
+          detail: 'Review goals and program expectations',
+          completed: false,
+        },
+      ],
+      attendanceObservations: [
+        {
+          id: `att-${Date.now()}`,
+          source: 'Manual entry',
+          attendance: input.attendance,
+          captured: 'Today',
+          verified: true,
+        },
+      ],
+      academicRecords: [
+        {
+          id: `acad-${Date.now()}`,
+          course: 'Baseline Assessment',
+          kind: 'Assessment',
+          date: 'Today',
+          score: input.academic,
+        },
+      ],
+      curriculum: [
+        { id: `cur-${Date.now()}-1`, title: 'Foundations', completed: 1, total: 6, status: 'In progress' },
+        { id: `cur-${Date.now()}-2`, title: 'Core Track', completed: 0, total: 6, status: 'Upcoming' },
+      ],
+    };
+
+    setStudents((prev) => [newStudent, ...prev]);
+    logActivity('Students', 'New student added', `${newStudent.name} · ${newStudent.id}`, 'green');
+    return newStudent;
+  };
+
+  const addStudentNote = (studentId: string, text: string) => {
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              lastInteraction: 'Today',
+              notes: [
+                {
+                  id: `note-${Date.now()}`,
+                  author: settings.coachName,
+                  date: 'Today',
+                  text,
+                },
+                ...s.notes,
+              ],
+            }
+          : s
+      )
+    );
+    logActivity('Students', 'Coach note added', `${student.name} · ${student.id}`, 'navy');
+    showToast('success', `Note saved for ${student.name}`);
+  };
+
+  const toggleNextAction = (studentId: string, actionId: string) => {
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              nextActions: s.nextActions.map((a) =>
+                a.id === actionId ? { ...a, completed: !a.completed } : a
+              ),
+            }
+          : s
+      )
+    );
+  };
+
+  const addNextAction = (studentId: string, title: string, detail: string) => {
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              nextActions: [
+                ...s.nextActions,
+                { id: `act-${Date.now()}`, title, detail, completed: false },
+              ],
+            }
+          : s
+      )
+    );
+    logActivity('Students', 'Next action added', `${title} · ${student.id}`, 'blue');
+    showToast('success', 'Action added to student plan');
+  };
+
+  const verifyAttendanceObservation = (studentId: string, obsId: string) => {
+    const student = students.find((s) => s.id === studentId);
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              attendanceObservations: s.attendanceObservations.map((o) =>
+                o.id === obsId ? { ...o, verified: !o.verified } : o
+              ),
+            }
+          : s
+      )
+    );
+    if (student) {
+      logActivity('Students', 'Attendance verification updated', `${student.name} · ${student.id}`, 'blue');
+    }
+  };
+
+  const addAttendanceObservation = (studentId: string, source: string, attendance: number) => {
+    const student = students.find((s) => s.id === studentId);
+    if (!student) return;
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              attendance,
+              attendanceObservations: [
+                {
+                  id: `att-${Date.now()}`,
+                  source,
+                  attendance,
+                  captured: 'Today',
+                  verified: true,
+                },
+                ...s.attendanceObservations,
+              ],
+            }
+          : s
+      )
+    );
+    logActivity('Students', 'Attendance observation recorded', `${student.id} · ${attendance}%`, 'blue');
+    showToast('success', `Attendance updated to ${attendance}% for ${student.name}`);
+  };
+
+  const advanceCurriculumModule = (studentId: string, moduleId: string) => {
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.id === studentId
+          ? {
+              ...s,
+              curriculum: s.curriculum.map((m) => {
+                if (m.id !== moduleId) return m;
+                const nextCompleted = m.completed < m.total ? m.completed + 1 : m.total;
+                const nextStatus =
+                  nextCompleted === m.total ? 'Complete' : nextCompleted > 0 ? 'In progress' : 'Upcoming';
+                return { ...m, completed: nextCompleted, status: nextStatus };
+              }),
+            }
+          : s
+      )
+    );
+    showToast('success', 'Curriculum progress updated');
+  };
+
+  const addEngagementRecord = (record: Omit<EngagementRecord, 'id'>) => {
+    const newRecord: EngagementRecord = {
+      ...record,
+      id: `eng-${Date.now()}`,
+    };
+    setEngagementRecords((prev) => [newRecord, ...prev]);
+    logActivity(
+      'Engagement',
+      'Engagement observation logged',
+      `${record.type} · ${record.studentId}`,
+      record.severity === 'Flagged' ? 'orange' : 'green'
+    );
+    showToast('success', `Observation recorded for ${record.studentName}`);
+  };
+
+  const toggleEngagementVerification = (recordId: string) => {
+    setEngagementRecords((prev) =>
+      prev.map((r) => (r.id === recordId ? { ...r, verified: !r.verified } : r))
+    );
+    showToast('info', 'Verification status updated');
+  };
+
+  const sendCommunication = (record: Omit<CommunicationRecord, 'id' | 'date' | 'author'>) => {
+    const newComm: CommunicationRecord = {
+      ...record,
+      id: `comm-${Date.now()}`,
+      date: 'Today',
+      author: settings.coachName,
+    };
+    setCommunications((prev) => [newComm, ...prev]);
+    if (record.status === 'Sent') {
+      setStudents((prev) =>
+        prev.map((s) => (s.id === record.studentId ? { ...s, lastInteraction: 'Today' } : s))
+      );
+    }
+    logActivity(
+      'Communication',
+      record.status === 'Sent' ? `${record.channel} message sent (simulated)` : 'Message draft saved',
+      `${record.recipient} · ${record.studentId}`,
+      'navy'
+    );
+    showToast(
+      'success',
+      record.status === 'Sent'
+        ? `Simulated ${record.channel} message logged for ${record.studentName}`
+        : `Draft saved for ${record.studentName}`
+    );
+  };
+
+  const toggleFollowUpDone = (commId: string) => {
+    setCommunications((prev) =>
+      prev.map((c) => (c.id === commId ? { ...c, followUpDone: !c.followUpDone } : c))
+    );
+  };
+
+  const createSupportCase = (
+    input: Omit<SupportCase, 'id' | 'createdAt' | 'updatedAt' | 'assignedCoach'>
+  ) => {
+    const nextNum = 101 + supportCases.length;
+    const newCase: SupportCase = {
+      ...input,
+      id: `SUP-${nextNum}`,
+      createdAt: 'Today',
+      updatedAt: 'Today',
+      assignedCoach: settings.coachName,
+    };
+    setSupportCases((prev) => [newCase, ...prev]);
+    logActivity('Support', 'Support case created', `${newCase.id} · ${newCase.studentId}`, 'orange');
+    showToast('success', `Support case ${newCase.id} created`);
+  };
+
+  const updateSupportCaseStatus = (
+    caseId: string,
+    status: SupportCaseStatus,
+    summaryNote?: string
+  ) => {
+    setSupportCases((prev) =>
+      prev.map((c) =>
+        c.id === caseId
+          ? {
+              ...c,
+              status,
+              updatedAt: 'Just now',
+              summary: summaryNote ? `${c.summary}\n[Update]: ${summaryNote}` : c.summary,
+            }
+          : c
+      )
+    );
+    logActivity('Support', 'Support case updated', `${caseId} → ${status}`, 'green');
+    showToast('success', `Case ${caseId} marked as ${status}`);
+  };
+
+  const updateCareerRecord = (
+    recordId: string,
+    updates: Partial<
+      Pick<
+        CareerRecord,
+        'targetRole' | 'resumeStatus' | 'codingProgress' | 'mockInterviews' | 'placementStatus' | 'nextMilestone'
+      >
+    >
+  ) => {
+    const existing = careerRecords.find((r) => r.id === recordId);
+    setCareerRecords((prev) =>
+      prev.map((r) => (r.id === recordId ? { ...r, ...updates, updatedAt: 'Today' } : r))
+    );
+    if (existing) {
+      logActivity(
+        'Career',
+        'Career record updated',
+        `${existing.studentName} · ${updates.placementStatus || existing.placementStatus}`,
+        'green'
+      );
+      showToast('success', `Career profile updated for ${existing.studentName}`);
+    }
+  };
+
+  const createCareerRecord = (input: Omit<CareerRecord, 'id' | 'updatedAt'>) => {
+    const newRec: CareerRecord = {
+      ...input,
+      id: `car-${Date.now()}`,
+      updatedAt: 'Today',
+    };
+    setCareerRecords((prev) => [newRec, ...prev]);
+    logActivity('Career', 'Career milestone added', `${input.studentName} · ${input.targetRole}`, 'green');
+    showToast('success', `Career record added for ${input.studentName}`);
+  };
+
+  const openInterventionModal = (studentId?: string, defaultReason?: string) => {
+    setInterventionModal({ open: true, studentId, defaultReason });
+  };
+
+  const closeInterventionModal = () => {
+    setInterventionModal({ open: false });
+  };
+
+  const createIntervention = (input: {
+    studentId: string;
+    type: string;
+    reason: string;
+    priority: Priority;
+    dueDate: string;
+    notes?: string;
+  }) => {
+    const student = students.find((s) => s.id === input.studentId);
+    if (!student) return;
+    const newIntervention: Intervention = {
+      id: `INT-${String(interventions.length + 1).padStart(3, '0')}`,
+      studentId: student.id,
+      studentName: student.name,
+      type: input.type,
+      reason: input.reason,
+      priority: input.priority,
+      status: 'Pending approval',
+      dueDate: input.dueDate,
+      assignedCoach: settings.coachName,
+      notes: input.notes,
+    };
+    setInterventions((prev) => [newIntervention, ...prev]);
+    logActivity('Interventions', 'Intervention created', `${input.type} · ${student.id}`, 'orange');
+    showToast('success', `Intervention created for ${student.name}`);
+  };
+
+  const updateIntervention = (
+    id: string,
+    updates: Partial<Pick<Intervention, 'status' | 'priority' | 'dueDate' | 'notes'>>
+  ) => {
+    const existing = interventions.find((i) => i.id === id);
+    setInterventions((prev) => prev.map((i) => (i.id === id ? { ...i, ...updates } : i)));
+    if (existing) {
+      logActivity(
+        'Interventions',
+        'Intervention updated',
+        `${existing.studentName} · ${updates.status || existing.status}`,
+        'green'
+      );
+      showToast('success', `Intervention updated (${updates.status || existing.status})`);
+    }
+  };
+
+  const updateAIInsightStatus = (id: string, status: AIInsight['status']) => {
+    const insight = aiInsights.find((a) => a.id === id);
+    setAiInsights((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)));
+    if (insight) {
+      logActivity(
+        'AI Simulation',
+        `Simulated insight ${status.toLowerCase()}`,
+        `${insight.studentName} · ${insight.studentId}`,
+        'blue'
+      );
+    }
+  };
+
+  const regenerateAISimulation = () => {
+    const lowStudents = students.filter(
+      (s) => s.attendance < settings.attendanceThreshold || s.academic < settings.academicThreshold
+    );
+    const regenerated: AIInsight[] = lowStudents.map((s, idx) => ({
+      id: `ai-sim-${Date.now()}-${idx}`,
+      studentId: s.id,
+      studentName: s.name,
+      studentInitials: s.initials,
+      studentColor: s.color,
+      signalLabel:
+        s.attendance < settings.attendanceThreshold && s.academic < settings.academicThreshold
+          ? 'Multiple simulated signals'
+          : s.attendance < settings.attendanceThreshold
+          ? 'Attendance threshold signal'
+          : 'Academic threshold signal',
+      severity: s.status === 'Critical' ? 'Critical' : 'Needs attention',
+      summary: `Simulated rule check: attendance is ${s.attendance}% (threshold ${settings.attendanceThreshold}%) and academic score is ${s.academic}% (threshold ${settings.academicThreshold}%).`,
+      evidence: [`Attendance: ${s.attendance}%`, `Academic: ${s.academic}%`],
+      recommendation: `Recommended: ${s.focus}`,
+      status: 'Pending review',
+    }));
+    setAiInsights(regenerated.length > 0 ? regenerated : INITIAL_AI_INSIGHTS);
+    logActivity(
+      'AI Simulation',
+      'Simulated cohort scan completed',
+      `${regenerated.length} insights generated from local mock data`,
+      'blue'
+    );
+    showToast('info', `Simulated scan complete (${regenerated.length} insights from local mock data)`);
+  };
+
+  const recordSimulatedImport = (files: ImportFileRecord[]) => {
+    const completed = files.map((f) => ({ ...f, status: 'Simulated import complete' as const }));
+    setImportHistory((prev) => [...completed, ...prev]);
+    logActivity(
+      'Imports',
+      'Simulated data import recorded',
+      `${files.length} file(s) · ${files[0]?.category || 'General'}`,
+      'blue'
+    );
+    showToast('success', `${files.length} file(s) processed in local simulation`);
+  };
+
+  const markNotificationRead = (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
+
+  const markAllNotificationsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  };
+
+  const updateSettings = (next: WorkspaceSettings) => {
+    setSettings(next);
+    logActivity('Students', 'Workspace settings updated', next.workspaceName, 'navy');
+    showToast('success', 'Workspace settings saved');
+  };
+
+  return (
+    <SuccessOSContext.Provider
+      value={{
+        view,
+        changeView,
+        selectedStudent,
+        openStudentProfile,
+        closeStudentProfile,
+        students,
+        engagementRecords,
+        communications,
+        supportCases,
+        careerRecords,
+        aiInsights,
+        interventions,
+        importHistory,
+        activities,
+        notifications,
+        settings,
+        toast,
+        showToast,
+        clearToast,
+        addStudentOpen,
+        setAddStudentOpen,
+        interventionModal,
+        openInterventionModal,
+        closeInterventionModal,
+        addStudent,
+        addStudentNote,
+        toggleNextAction,
+        addNextAction,
+        verifyAttendanceObservation,
+        addAttendanceObservation,
+        advanceCurriculumModule,
+        addEngagementRecord,
+        toggleEngagementVerification,
+        sendCommunication,
+        toggleFollowUpDone,
+        createSupportCase,
+        updateSupportCaseStatus,
+        updateCareerRecord,
+        createCareerRecord,
+        createIntervention,
+        updateIntervention,
+        updateAIInsightStatus,
+        regenerateAISimulation,
+        recordSimulatedImport,
+        markNotificationRead,
+        markAllNotificationsRead,
+        updateSettings,
+        logActivity,
+      }}
+    >
+      {children}
+    </SuccessOSContext.Provider>
+  );
+}
+
+export function useSuccessOS() {
+  const ctx = useContext(SuccessOSContext);
+  if (!ctx) throw new Error('useSuccessOS must be used within SuccessOSProvider');
+  return ctx;
+}
